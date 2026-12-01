@@ -1,9 +1,13 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import http from 'node:http'
+import os from 'node:os'
+import path from 'node:path'
+import fsp from 'node:fs/promises'
 import WebSocket from 'ws'
 
 import { startHub, fakeWorker, until, CLIENT_TOKEN, WORKER_TOKEN } from './helpers.js'
+import { Hub, parseTokens } from '../src/hub/hub.js'
 
 const VIDEO = 'https://www.youtube.com/watch?v=jNQXAC9IVRw'
 
@@ -199,4 +203,28 @@ test('rejects uploads over the size limit', async (t) => {
   assert.equal(done.status, 'failed')
   assert.equal(done.error.code, 'failed')
   await worker.close()
+})
+
+test('clears old files without removing the data folder itself', async (t) => {
+  // 容器裡的 /data 在根目錄底下，hub 刪不掉資料夾本身，只能清裡面
+  const dataDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'yt-relay-data-'))
+  await fsp.writeFile(path.join(dataDir, 'old.mp4'), 'x')
+  await fsp.mkdir(path.join(dataDir, 'old-dir'))
+  const hub = new Hub({
+    dataDir,
+    clientTokens: parseTokens(CLIENT_TOKEN, 'client'),
+    workerTokens: parseTokens(WORKER_TOKEN, 'worker'),
+    log: () => {},
+  })
+  const rm = fsp.rm
+  t.mock.method(fsp, 'rm', async (target, options) => {
+    if (path.resolve(target) === path.resolve(dataDir)) throw Object.assign(new Error('EACCES'), { code: 'EACCES' })
+    return rm(target, options)
+  })
+  await hub.listen(0, '127.0.0.1')
+  t.after(async () => {
+    await hub.close()
+    await rm(dataDir, { recursive: true, force: true })
+  })
+  assert.deepEqual(await fsp.readdir(dataDir), [])
 })

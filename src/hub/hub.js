@@ -197,9 +197,11 @@ export class Hub {
 
   /** @param {number} port @param {string} [host] */
   async listen(port, host) {
-    // 檔案只有記憶體裡的工作認得，上次留下的都是孤兒
-    await fsp.rm(this.o.dataDir, { recursive: true, force: true })
+    // 檔案只有記憶體裡的工作認得，上次留下的都是孤兒。
+    // 只清裡面的東西：容器裡的 /data 在根目錄底下，非 root 的使用者刪不掉資料夾本身
     await fsp.mkdir(this.o.dataDir, { recursive: true })
+    for (const name of await fsp.readdir(this.o.dataDir))
+      await fsp.rm(path.join(this.o.dataDir, name), { recursive: true, force: true })
     await new Promise((resolve) => this.server.listen(port, host, () => resolve(undefined)))
     this.timers.push(setInterval(() => this.ping(), this.o.pingMs), setInterval(() => this.tick(), this.o.tickMs))
     const address = this.server.address()

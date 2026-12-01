@@ -30,7 +30,10 @@ docker network inspect ouyang-web >/dev/null 2>&1 || docker network create ouyan
 
 docker compose pull
 # 換版時連著的 worker 會斷線再自動重連；進行中的工作會失敗（工作只放在記憶體）
-docker compose up -d --wait --wait-timeout 60
+if ! docker compose up -d --wait --wait-timeout 60; then
+  docker compose logs --tail 50
+  exit 1
+fi
 
 repo=${image%:*}
 docker image ls --filter "reference=$repo" --format '{{.Repository}}:{{.Tag}}' \

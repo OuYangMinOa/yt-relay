@@ -1,0 +1,102 @@
+name: CI/CD
+
+# PR → 只跑測試
+# push 到 main → 測試、建 image、部署 hub 到伺服器
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    strategy:
+      matrix:
+        # worker 在 Windows 上跑，hub 在 Linux 上跑
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      # 測試用假的 yt-dlp，不用下載 ffmpeg
+      - run: npm ci --ignore-scripts
+      - run: npm test
+
+  build:
+    needs: test
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image: ${{ steps.meta.outputs.image }}
+    steps:
+      - uses: actions/checkout@v5
+      - id: meta
+        # GHCR 的名稱必須全小寫
+        run: |
+          repo="ghcr.io/${GITHUB_REPOSITORY,,}"
+          echo "image=$repo:${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
+          echo "latest=$repo:latest" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          push: true
+          tags: |
+            ${{ steps.meta.outputs.image }}
+            ${{ steps.meta.outputs.latest }}
+          labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    env:
+      # 跟 ouyang_web、Xiao-Xia 同一台主機，這個 repo 也要設一樣的 SERVER_HOST / SERVER_USER / SSH_PRIVATE_KEY
+      HAS_SERVER: ${{ secrets.SERVER_HOST != '' }}
+    steps:
+      - if: env.HAS_SERVER != 'true'
+        run: echo "::warning::沒有設定 SERVER_HOST 等 secrets，跳過部署"
+      - if: env.HAS_SERVER == 'true'
+        uses: actions/checkout@v5
+      - if: env.HAS_SERVER == 'true'
+        name: Upload deploy files
+        uses: appleboy/scp-action@v1
+        with:
+          host: ${{ secrets.SERVER_HOST }}
+          username: ${{ secrets.SERVER_USER }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          source: deploy
+          target: /home/ubuntu/yt-relay
+          strip_components: 1
+      - if: env.HAS_SERVER == 'true'
+        name: Deploy
+        uses: appleboy/ssh-action@v1
+        env:
+          GHCR_USER: ${{ github.actor }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IMAGE: ${{ needs.build.outputs.image }}
+        with:
+          host: ${{ secrets.SERVER_HOST }}
+          username: ${{ secrets.SERVER_USER }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          envs: GHCR_USER,GHCR_TOKEN,IMAGE
+          script: bash /home/ubuntu/yt-relay/deploy.sh "$IMAGE"

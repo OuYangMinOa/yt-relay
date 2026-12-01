@@ -1,0 +1,33 @@
+{
+  "name": "yt-relay",
+  "version": "0.1.0",
+  "description": "YouTube 下載中繼：伺服器上的 hub 把下載工作派給家裡電腦上的 worker，用那台電腦的網路下載",
+  "type": "module",
+  "bin": {
+    "yt-relay": "bin/yt-relay.js"
+  },
+  "files": [
+    "bin",
+    "src",
+    "install.ps1"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test \"test/*.test.js\"",
+    "hub": "node bin/yt-relay.js hub",
+    "worker": "node bin/yt-relay.js worker"
+  },
+  "dependencies": {
+    "ws": "^8.18.3"
+  },
+  "optionalDependencies": {
+    "ffmpeg-static": "^5.2.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/OuYangMinOa/yt-relay.git"
+  },
+  "license": "MIT"
+}

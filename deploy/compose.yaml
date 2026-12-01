@@ -1,0 +1,31 @@
+# 伺服器上的 hub。GitHub Actions 把這個資料夾放到 /home/ubuntu/yt-relay 後跑 deploy.sh。
+# 跟 ouyang_web 共用 ouyang-web 網路和 Traefik：
+#   - 網站的容器用 http://yt-relay:8080 呼叫
+#   - 主機上的 Discord bot（歐陽小俠）用 http://127.0.0.1:9040 呼叫
+#   - worker 從外面連 https://ouyang.app/yt-relay/worker/…，Traefik 只開放 /worker/ 底下，呼叫端的 /api/ 不對外
+services:
+  yt-relay:
+    image: ${IMAGE:-ghcr.io/ouyangminoa/yt-relay:latest}
+    restart: unless-stopped
+    init: true
+    # CLIENT_TOKENS、WORKER_TOKENS：第一次部署時 deploy.sh 會產生，不進 git
+    env_file: secrets.env
+    environment:
+      MAX_STORAGE_MB: ${MAX_STORAGE_MB:-4096}
+    ports:
+      - 127.0.0.1:${HOST_PORT:-9040}:8080
+    networks:
+      - ouyang-web
+    mem_limit: 256m
+    labels:
+      - traefik.enable=true
+      # 規則比網站的 Host(ouyang.app) 長，Traefik 會先比對這條
+      - traefik.http.routers.yt-relay.entrypoints=prod
+      - traefik.http.routers.yt-relay.rule=Host(`ouyang.app`) && PathPrefix(`/yt-relay/worker/`)
+      - traefik.http.routers.yt-relay.middlewares=yt-relay-strip
+      - traefik.http.middlewares.yt-relay-strip.stripprefix.prefixes=/yt-relay
+      - traefik.http.services.yt-relay.loadbalancer.server.port=8080
+
+networks:
+  ouyang-web:
+    external: true

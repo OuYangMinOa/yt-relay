@@ -34,13 +34,21 @@ function requireWindows() {
     throw new Error('只有 Windows 能自動安裝；其他系統用 systemd、launchd 或 pm2 跑 `yt-relay worker`')
 }
 
-const env = () => ({ YTR_TASK: TASK, YTR_NODE: process.execPath, YTR_SCRIPT: SCRIPT, YTR_HOME: home() })
+// node 用實際的路徑：用 fnm、nvm 時 process.execPath 可能是只在這個 shell 裡存在的捷徑，重開機就不見了
+const env = () => ({
+  YTR_TASK: TASK,
+  YTR_NODE: fs.realpathSync(process.execPath),
+  YTR_SCRIPT: SCRIPT,
+  YTR_HOME: home(),
+  YTR_SELF: String(process.pid),
+})
 
-// 停掉排程後 node 還會在，要另外找出來砍掉（跟 yt_tunnel.ps1 一樣）
+// 停掉排程後 node 還會在，要另外找出來砍掉（跟 yt_tunnel.ps1 一樣）。
+// 只砍排程啟動的那種（帶 --log-file），也不能砍到正在跑 install／uninstall 的自己
 const STOP = `
 if (Get-ScheduledTask -TaskName $env:YTR_TASK -ErrorAction SilentlyContinue) { Stop-ScheduledTask -TaskName $env:YTR_TASK }
 Get-CimInstance Win32_Process -Filter "Name='node.exe'" |
-  Where-Object { $_.CommandLine -like "*$($env:YTR_SCRIPT)*worker*" -and $_.ProcessId -ne $PID } |
+  Where-Object { $_.CommandLine -like "*$($env:YTR_SCRIPT)*worker --log-file*" -and [string]$_.ProcessId -ne $env:YTR_SELF } |
   ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 `
 
